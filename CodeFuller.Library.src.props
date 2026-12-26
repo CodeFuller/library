@@ -22,7 +22,7 @@
   </ItemGroup>
 
   <PropertyGroup>
-    <CurrentLibraryVersion>10.0.1</CurrentLibraryVersion>
+    <CurrentLibraryVersion>10.0.2</CurrentLibraryVersion>
     <VersionPrefix>$(CurrentLibraryVersion)</VersionPrefix>
     <LibraryPackageDependencyVersion Condition="'$(VersionSuffix)' == ''">$(CurrentLibraryVersion)</LibraryPackageDependencyVersion>
     <LibraryPackageDependencyVersion Condition="'$(VersionSuffix)' != ''">$(CurrentLibraryVersion)-$(VersionSuffix)</LibraryPackageDependencyVersion>
