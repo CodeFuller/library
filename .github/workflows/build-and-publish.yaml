@@ -105,7 +105,7 @@ jobs:
 
       - name: Push NuGet Packages
         if: ${{ inputs.publish_packages }}
-        run: dotnet nuget push "$env:RUNNER_TEMP/nugets/*.nupkg" --api-key ${{ steps.nuget_login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json
+        run: dotnet nuget push "$env:RUNNER_TEMP\nugets\*.nupkg" --api-key ${{ steps.nuget_login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json
 
       - name: Tag Repository
         if: ${{ inputs.publish_packages && env.IS_RELEASE_BUILD == 'true' }}
