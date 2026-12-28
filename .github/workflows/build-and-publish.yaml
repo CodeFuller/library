@@ -1,0 +1,114 @@
+name: Build and Publish
+
+# The workflow is started manually only.
+on:
+  workflow_dispatch:
+    inputs:
+      publish_packages:
+        description: Publish Packages
+        type: boolean
+        default: true
+
+env:
+  RELEASE_BRANCH_NAME: master
+
+jobs:
+  build:
+    name: Build
+    runs-on: windows-2022
+
+    permissions:
+      # Required for repository tagging.
+      contents: write
+      # Required for NuGet trusted publishing.
+      id-token: write
+
+    steps:
+      # The credentials are persisted by default, they are required for repository tagging.
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Define Build Version
+        run: |
+          $nugetVersion = ([xml](Get-Content 'CodeFuller.Library.src.props')).Project.PropertyGroup | ForEach-Object { $_.CurrentLibraryVersion } | Where-Object { $_ }
+          if ($nugetVersion -eq $null) {
+              throw 'The package version is missing in the properties file'
+          }
+
+          $isReleaseBuild = $env:GITHUB_REF -eq "refs/heads/$env:RELEASE_BRANCH_NAME"
+          if ($isReleaseBuild) {
+              $nugetVersionSuffix = ''
+          } else {
+              $nugetVersionSuffix = "preview.$env:GITHUB_RUN_NUMBER"
+              $nugetVersion = "$nugetVersion-$nugetVersionSuffix"
+          }
+
+          "IS_RELEASE_BUILD=$isReleaseBuild" >> $env:GITHUB_ENV
+          "NUGET_VERSION=$nugetVersion" >> $env:GITHUB_ENV
+          "NUGET_VERSION_SUFFIX=$nugetVersionSuffix" >> $env:GITHUB_ENV
+          "Package version: **$nugetVersion**" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # The runner image has newer SDKs preinstalled, and the newest one is used unless global.json says otherwise.
+      - name: Pin .NET 10 SDK
+        run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+
+      - name: Restore NuGet Packages
+        run: dotnet restore CodeFuller.Library.sln "/p:VersionSuffix=$env:NUGET_VERSION_SUFFIX" --verbosity minimal
+
+      - name: Build NuGet Packages
+        run: dotnet build CodeFuller.Library.sln --no-restore --configuration Release "/p:VersionSuffix=$env:NUGET_VERSION_SUFFIX"
+
+      - name: Run Tests
+        run: dotnet test CodeFuller.Library.sln --no-build --configuration Release --collect:"XPlat Code Coverage" --logger trx --results-directory "$env:RUNNER_TEMP/TestResults"
+
+      - name: Publish Test Results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: ${{ runner.temp }}/TestResults
+          overwrite: true
+
+      - name: Generate Code Coverage Report
+        run: |
+          # Only the direct subdirectories are searched: the trx logger keeps duplicate copies of the files deeper.
+          if (-not (Get-ChildItem "$env:RUNNER_TEMP/TestResults/*/coverage.cobertura.xml")) {
+              throw 'No code coverage results were produced'
+          }
+
+          dotnet tool install dotnet-reportgenerator-globaltool --version 5.* --tool-path "$env:RUNNER_TEMP/reportgenerator"
+          & "$env:RUNNER_TEMP/reportgenerator/reportgenerator" "-reports:$env:RUNNER_TEMP/TestResults/*/coverage.cobertura.xml" "-targetdir:$env:RUNNER_TEMP/CoverageReport" "-reporttypes:HtmlInline;Cobertura;MarkdownSummaryGithub"
+          Get-Content "$env:RUNNER_TEMP/CoverageReport/SummaryGithub.md" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Publish Code Coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: code-coverage
+          path: ${{ runner.temp }}/CoverageReport
+          overwrite: true
+
+      - name: Pack NuGet Packages
+        run: dotnet pack CodeFuller.Library.sln --no-build --configuration Release "/p:VersionSuffix=$env:NUGET_VERSION_SUFFIX" --output "$env:RUNNER_TEMP/nugets" --verbosity minimal
+
+      - name: NuGet Login
+        if: ${{ inputs.publish_packages }}
+        id: nuget_login
+        uses: NuGet/login@v1
+        with:
+          # The nuget.org profile name, not the email address.
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Push NuGet Packages
+        if: ${{ inputs.publish_packages }}
+        run: dotnet nuget push "$env:RUNNER_TEMP/nugets/*.nupkg" --api-key ${{ steps.nuget_login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json
+
+      - name: Tag Repository
+        if: ${{ inputs.publish_packages && env.IS_RELEASE_BUILD == 'true' }}
+        run: |
+          git tag "v$env:NUGET_VERSION"
+          git push origin "v$env:NUGET_VERSION"
