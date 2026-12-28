@@ -13,8 +13,8 @@ env:
   RELEASE_BRANCH_NAME: master
 
 jobs:
-  build:
-    name: Build
+  build-and-publish:
+    name: Build and Publish
     runs-on: windows-2022
 
     permissions:
